@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Chameleon USB
+GenericName=USB Drive Formatter
+Comment=Format USB drives and memory cards
+Exec=chameleon-usb
+Icon=chameleon-usb
+Terminal=false
+Categories=System;Utility;Qt;
+Keywords=chameleon;usb;format;drive;stick;flash;memory card;sd card;exfat;fat32;ntfs;
+StartupNotify=true
