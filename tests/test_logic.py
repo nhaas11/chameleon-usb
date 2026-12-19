@@ -87,5 +87,45 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(usb.human_size(2 * 10 ** 12), "2.0 TB")
 
 
+class DriveRowTests(unittest.TestCase):
+    """What the window shows for a drive."""
+
+    def test_row_of_mounted_stick(self):
+        drive = usb.usb_drives(objects())[0]
+
+        class Stat:     # 8 GB drive, 2 GB used
+            f_frsize, f_blocks, f_bfree = 1000, 8 * 10 ** 6, 6 * 10 ** 6
+
+        real = usb.os.statvfs
+        usb.os.statvfs = lambda _path: Stat
+        try:
+            row = usb.drive_row(drive)
+        finally:
+            usb.os.statvfs = real
+        self.assertEqual(row["name"], "SanDisk Ultra")
+        self.assertEqual(row["size"], "32 GB")
+        self.assertEqual(row["contents"], "PHOTOS (FAT32)")
+        self.assertEqual(row["names"], "PHOTOS")
+        self.assertEqual((row["kind"], row["icon"]), ("USB drive", "drive-removable-media-usb"))
+        self.assertAlmostEqual(row["used"], 0.25)
+        self.assertEqual(row["usedText"], "2.0 GB used of 8.0 GB")
+
+    def test_row_of_unmounted_card(self):
+        data = objects(bus="sdio")
+        data["/block/sdb1"][D + "Filesystem"]["MountPoints"] = []
+        row = usb.drive_row(usb.usb_drives(data)[0])
+        self.assertEqual((row["kind"], row["icon"]), ("Memory card", "media-flash-sd-mmc"))
+        self.assertEqual((row["used"], row["usedText"]), (-1.0, ""))
+
+    def test_filesystem_names(self):
+        self.assertEqual(usb.fs_name("exfat"), "exFAT")
+        self.assertEqual(usb.fs_name("ntfs"), "NTFS")
+        self.assertEqual(usb.fs_name("crypto_LUKS"), "encrypted")
+        self.assertEqual(usb.fs_name("btrfs"), "btrfs")
+
+    def test_qml_file_is_shipped(self):
+        self.assertTrue(usb.qml_file().is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

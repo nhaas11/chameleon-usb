@@ -5,23 +5,23 @@ It lists only USB drives and memory cards, and formats them through UDisks, the 
 already uses: the desktop password dialog asks before anything changes, and UDisks refuses a disk the
 system is using. The drive gets one partition with the chosen filesystem.
 """
+import os
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import gi
 
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-from PyQt6.QtCore import QThread, QTimer, pyqtSignal  # noqa: E402
+from PyQt6.QtCore import QObject, QThread, QTimer, QUrl, pyqtProperty, pyqtSignal, pyqtSlot  # noqa: E402
 from PyQt6.QtGui import QIcon  # noqa: E402
-from PyQt6.QtWidgets import (  # noqa: E402
-    QApplication, QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget,
-)
+from PyQt6.QtQml import QQmlApplicationEngine  # noqa: E402
+from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 APP_NAME = "Chameleon USB Formatter"
-VERSION = "0.1.1"
+VERSION = "0.2"
 
 UDISKS = "org.freedesktop.UDisks2"
 IFACE = "org.freedesktop.UDisks2."
@@ -67,6 +67,7 @@ class Drive:
     size: int
     can_power_off: bool
     volumes: list[Volume] = field(default_factory=list)
+    bus: str = "usb"    # "usb", or "sdio" for a memory card in a built-in reader
 
     @property
     def mounted(self) -> list[Volume]:
@@ -124,7 +125,8 @@ def usb_drives(objects: dict) -> list[Drive]:
         name = " ".join(s for s in (info.get("Vendor", "").strip(), info.get("Model", "").strip()) if s)
         block = blocks[whole[0]][IFACE + "Block"]
         drives.append(Drive(path, whole[0], text(block.get("Device", b"")), name or "USB drive",
-                            info.get("Size", 0), bool(info.get("CanPowerOff")), volumes))
+                            info.get("Size", 0), bool(info.get("CanPowerOff")), volumes,
+                            info.get("ConnectionBus", "usb")))
     return drives
 
 
@@ -230,192 +232,160 @@ class FormatJob(QThread):
             self.failed.emit(error_text(error))
 
 
-class UsbWindow(QMainWindow):
+def space_used(drive: Drive) -> tuple[int, int] | None:
+    """(used, total) bytes of the drive's mounted volumes, or None when none is mounted."""
+    used = total = 0
+    for volume in drive.mounted:
+        try:
+            st = os.statvfs(volume.mounts[0])
+        except OSError:
+            continue
+        total += st.f_blocks * st.f_frsize
+        used += (st.f_blocks - st.f_bfree) * st.f_frsize
+    return (used, total) if total else None
+
+
+def fs_name(fstype: str) -> str:
+    """exFAT, FAT32, NTFS, ext4 (without "(recommended)"), or what UDisks calls an unknown one."""
+    if fstype in FILESYSTEMS:
+        return FILESYSTEMS[fstype][0].split(" (")[0]
+    return {"crypto_LUKS": "encrypted", "": "unknown"}.get(fstype, fstype)
+
+
+def drive_row(drive: Drive) -> dict:
+    """What the window shows for one drive."""
+    contents = ", ".join(f"{v.label or v.device} ({fs_name(v.fstype)})" for v in drive.volumes)
+    space = space_used(drive)
+    return {
+        "path": drive.path, "name": drive.name, "device": drive.device, "size": human_size(drive.size),
+        "contents": contents or "Empty or unformatted",
+        "names": ", ".join(v.label or v.device for v in drive.volumes),
+        "icon": "media-flash-sd-mmc" if drive.bus == "sdio" else "drive-removable-media-usb",
+        "kind": "Memory card" if drive.bus == "sdio" else "USB drive",
+        "used": space[0] / space[1] if space else -1.0,
+        "usedText": f"{human_size(space[0])} used of {human_size(space[1])}" if space else "",
+    }
+
+
+class Backend(QObject):
+    """The window's view of the drives and its actions. The window itself is QML (qml/Main.qml), built
+    with Kirigami and Kirigami Addons."""
+
+    drivesChanged = pyqtSignal()
+    busyChanged = pyqtSignal()
+    stepChanged = pyqtSignal()
+    # text, kind (positive, warning, error, information), offer to eject this drive path ("" = no)
+    message = pyqtSignal(str, str, str)
+
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(APP_NAME)
-        self.resize(640, 600)
         self.bus = system_bus()
-        self.drives: list[Drive] = []
+        self._drives: list[Drive] = []
+        self._rows: list[dict] = []
+        self._step = ""
+        self._formats: dict[str, tuple[bool, str]] = {}
         self.job: FormatJob | None = None
+        self.job_drive: Drive | None = None
+        self.job_label = ""
         self.job_error: str | None = None
-
-        central = QWidget()
-        self.setCentralWidget(central)
-        outer = QVBoxLayout(central)
-        outer.setContentsMargins(20, 18, 20, 18)
-        outer.setSpacing(12)
-
-        title = QLabel(APP_NAME)
-        font = title.font()
-        font.setPointSizeF(font.pointSizeF() * 1.8)
-        font.setBold(True)
-        title.setFont(font)
-        outer.addWidget(title)
-        tagline = QLabel("Format USB drives and memory cards")
-        tagline.setStyleSheet("color: palette(placeholder-text);")
-        outer.addWidget(tagline)
-
-        heading = QLabel("Drive")
-        heading.setStyleSheet("font-weight: bold;")
-        outer.addWidget(heading)
-        self.drive_list = QListWidget()
-        self.drive_list.setMinimumHeight(110)
-        self.drive_list.currentRowChanged.connect(self.update_form)
-        outer.addWidget(self.drive_list)
-        self.empty = QLabel("Plug in a USB drive or memory card. Drives the system runs from aren't shown.")
-        self.empty.setWordWrap(True)
-        self.empty.setStyleSheet("color: palette(placeholder-text);")
-        outer.addWidget(self.empty)
-
-        card = QFrame()
-        card.setFrameShape(QFrame.Shape.StyledPanel)
-        form = QFormLayout(card)
-        self.fs_box = QComboBox()
-        for key, (name, *_rest) in FILESYSTEMS.items():
-            self.fs_box.addItem(name, key)
-        self.fs_box.currentIndexChanged.connect(self.update_form)
-        form.addRow("Format as", self.fs_box)
-        self.fs_hint = QLabel()
-        self.fs_hint.setWordWrap(True)
-        self.fs_hint.setStyleSheet("color: palette(placeholder-text);")
-        form.addRow("", self.fs_hint)
-        self.label_edit = QLineEdit("USB")
-        self.label_edit.textChanged.connect(self.update_form)
-        form.addRow("Name", self.label_edit)
-        self.label_hint = QLabel()
-        self.label_hint.setWordWrap(True)
-        form.addRow("", self.label_hint)
-        self.erase_box = QCheckBox("Erase everything first (slow; for a drive you're giving away)")
-        form.addRow("", self.erase_box)
-        outer.addWidget(card)
-
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
-        self.progress.hide()
-        outer.addWidget(self.progress)
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        outer.addWidget(self.status)
-        outer.addStretch(1)
-
-        row = QHBoxLayout()
-        self.eject_button = QPushButton("Eject")
-        self.eject_button.clicked.connect(self.eject)
-        row.addWidget(self.eject_button)
-        row.addStretch(1)
-        self.format_button = QPushButton("Format…")
-        self.format_button.setDefault(True)
-        self.format_button.clicked.connect(self.confirm_format)
-        row.addWidget(self.format_button)
-        outer.addLayout(row)
-
-        footer = QLabel(f"{APP_NAME} {VERSION} · part of Chameleon Tweaks")
-        footer.setStyleSheet("color: palette(placeholder-text); font-size: small;")
-        outer.addWidget(footer)
-
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(2000)
         self.refresh()
 
-    # ----- state -----
-    def current(self) -> Drive | None:
-        row = self.drive_list.currentRow()
-        return self.drives[row] if 0 <= row < len(self.drives) else None
+    # ----- properties -----
+    @pyqtProperty("QVariantList", notify=drivesChanged)
+    def drives(self) -> list:
+        return self._rows
 
+    @pyqtProperty("QVariantList", constant=True)
+    def filesystems(self) -> list:
+        return [{"key": key, "name": name, "hint": hint} for key, (name, hint, *_rest) in FILESYSTEMS.items()]
+
+    @pyqtProperty(bool, notify=busyChanged)
     def busy(self) -> bool:
         return self.job is not None and self.job.isRunning()
 
+    @pyqtProperty(str, notify=stepChanged)
+    def step(self) -> str:
+        return self._step
+
+    @pyqtProperty(str, constant=True)
+    def appName(self) -> str:
+        return APP_NAME
+
+    @pyqtProperty(str, constant=True)
+    def version(self) -> str:
+        return VERSION
+
+    # ----- reading -----
+    def _set_step(self, text: str) -> None:
+        self._step = text
+        self.stepChanged.emit()
+
+    def _find(self, path: str) -> Drive | None:
+        return next((d for d in self._drives if d.path == path), None)
+
+    @pyqtSlot()
     def refresh(self) -> None:
-        if self.busy():
+        if self.busy:
             return
+        self._formats = {}          # a format program may have been installed meanwhile
         try:
             drives = usb_drives(managed_objects(self.bus))
         except GLib.Error as error:
-            self.status.setText(f"Can't read the drive list from UDisks: {error_text(error)}")
+            self._set_step(f"Can't read the drive list from UDisks: {error_text(error)}")
             drives = []
-        if drives == self.drives:
+        rows = [drive_row(d) for d in drives]
+        if drives == self._drives and rows == self._rows:
             return
-        selected = self.current().path if self.current() else None
-        self.drives = drives
-        self.drive_list.blockSignals(True)
-        self.drive_list.clear()
-        for drive in drives:
-            parts = ", ".join(f"{v.label or v.device} ({v.fstype})" for v in drive.volumes) or "empty"
-            item = QListWidgetItem(QIcon.fromTheme("drive-removable-media-usb"),
-                                   f"{drive.name} · {human_size(drive.size)} · {drive.device}\n    {parts}")
-            self.drive_list.addItem(item)
-        rows = [i for i, d in enumerate(drives) if d.path == selected]
-        self.drive_list.setCurrentRow(rows[0] if rows else (0 if drives else -1))
-        self.drive_list.blockSignals(False)
-        self.update_form()
+        self._drives, self._rows = drives, rows
+        self.drivesChanged.emit()
 
-    def update_form(self, *_args) -> None:
-        fstype = self.fs_box.currentData()
-        self.fs_hint.setText(FILESYSTEMS[fstype][1])
-        available, missing = can_format(self.bus, fstype)
-        problem = label_problem(fstype, self.label_edit.text())
+    @pyqtSlot(str, str, result=str)
+    def problem(self, fstype: str, label: str) -> str:
+        """Why formatting with these choices can't work, or ""."""
+        if fstype not in FILESYSTEMS:
+            return ""
+        if fstype not in self._formats:
+            self._formats[fstype] = can_format(self.bus, fstype)
+        available, missing = self._formats[fstype]
         if not available:
             package = PACKAGES.get(missing, missing or "its format program")
-            problem = f"Install {package} first: sudo zypper install {package}"
-        self.label_hint.setText(problem or "")
-        self.label_hint.setStyleSheet("color: #c0392b;" if problem else "")
-        self.label_hint.setVisible(bool(problem))
-        drive = self.current()
-        self.empty.setVisible(not self.drives)
-        self.drive_list.setVisible(bool(self.drives))
-        idle = not self.busy()
-        self.format_button.setEnabled(idle and drive is not None and not problem)
-        self.eject_button.setEnabled(idle and drive is not None)
-        for widget in (self.drive_list, self.fs_box, self.label_edit, self.erase_box):
-            widget.setEnabled(idle)
+            return f"Install {package} first: sudo zypper install {package}"
+        return label_problem(fstype, label) or ""
 
     # ----- actions -----
-    def confirm_format(self) -> None:
-        drive = self.current()
-        if drive is None:
+    @pyqtSlot(str, str, str, bool)
+    def format(self, path: str, fstype: str, label: str, erase: bool) -> None:
+        drive = self._find(path)
+        if drive is None or self.busy or self.problem(fstype, label.strip()):
             return
-        fstype = self.fs_box.currentData()
-        contents = ", ".join(v.label or v.device for v in drive.volumes)
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle(APP_NAME)
-        box.setText(f"Erase {drive.name} ({human_size(drive.size)}, {drive.device})?")
-        box.setInformativeText(
-            "Everything on this drive will be deleted" + (f", including {contents}" if contents else "")
-            + f". It will be formatted as {FILESYSTEMS[fstype][0].split(' (')[0]}.")
-        erase = box.addButton("Erase and Format", QMessageBox.ButtonRole.DestructiveRole)
-        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
-        box.setDefaultButton(cancel)
-        box.exec()
-        if box.clickedButton() is not erase:
-            return
-        self.job_error = None
-        self.job = FormatJob(drive, fstype, self.label_edit.text().strip(), self.erase_box.isChecked())
-        self.job.step.connect(self.status.setText)
-        self.job.failed.connect(lambda message: setattr(self, "job_error", message))
-        self.job.finished.connect(self.format_finished)
-        self.progress.show()
+        self.job_drive, self.job_label, self.job_error = drive, label.strip(), None
+        self.job = FormatJob(drive, fstype, self.job_label, erase)
+        self.job.step.connect(self._set_step)
+        self.job.failed.connect(lambda text: setattr(self, "job_error", text))
+        self.job.finished.connect(self._format_finished)
         self.job.start()
-        self.update_form()
+        self.busyChanged.emit()
 
-    def format_finished(self) -> None:
-        self.progress.hide()
-        job, self.job = self.job, None
+    def _format_finished(self) -> None:
+        drive, self.job = self.job_drive, None
+        self._set_step("")
+        self.busyChanged.emit()
         if self.job_error:
-            self.status.setText("")
-            QMessageBox.critical(self, APP_NAME, f"Formatting failed: {self.job_error}")
+            self.message.emit(f"Formatting failed: {self.job_error}", "error", "")
         else:
-            name = job.label or "the drive"
-            self.status.setText(f"Done: {name} is ready. Open it from Dolphin or the Disks & Devices icon, "
-                                "or eject it.")
-        self.drives = []
+            name = self.job_label or "The drive"
+            self.message.emit(f"Done: {name} is ready. Open it from Dolphin or the Disks & Devices icon, "
+                              "or eject it.", "positive", drive.path if drive else "")
+        self._drives = []
         self.refresh()
 
-    def eject(self) -> None:
-        drive = self.current()
-        if drive is None:
+    @pyqtSlot(str)
+    def eject(self, path: str) -> None:
+        drive = self._find(path)
+        if drive is None or self.busy:
             return
         try:
             for volume in drive.mounted:
@@ -425,23 +395,35 @@ class UsbWindow(QMainWindow):
             else:
                 call(self.bus, drive.path, "Drive", "Eject", no_options())
         except GLib.Error as error:
-            message = error_text(error)
-            if "busy" in message.lower():
-                message = "A file on the drive is still open. Close it and try again."
-            QMessageBox.warning(self, APP_NAME, f"Couldn't eject {drive.name}: {message}")
+            text = error_text(error)
+            if "busy" in text.lower():
+                text = "A file on the drive is still open. Close it and try again."
+            self.message.emit(f"Couldn't eject {drive.name}: {text}", "error", "")
             return
-        self.status.setText(f"{drive.name} can be unplugged now.")
+        self.message.emit(f"{drive.name} can be unplugged now.", "positive", "")
         self.refresh()
 
 
+def qml_file() -> Path:
+    return Path(__file__).resolve().with_name("qml") / "Main.qml"
+
+
 def main() -> int:
+    # Plasma's look for the controls, unless the user chose another style
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("Gumshoe.Tech")
     app.setDesktopFileName("chameleon-usb")
     app.setWindowIcon(QIcon.fromTheme("chameleon-usb", QIcon.fromTheme("drive-removable-media-usb")))
-    window = UsbWindow()
-    window.show()
+    backend = Backend()
+    engine = QQmlApplicationEngine()
+    engine.setInitialProperties({"backend": backend})
+    engine.load(QUrl.fromLocalFile(str(qml_file())))
+    if not engine.rootObjects():
+        print("The window couldn't be loaded. Is kf6-kirigami-imports and kirigami-addons6 installed?",
+              file=sys.stderr)
+        return 1
     return app.exec()
 
 

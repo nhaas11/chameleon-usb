@@ -11,6 +11,8 @@ pick the drive, pick a format and a name, and click Format.
 - Asks before erasing, naming the drive, its size and what's on it.
 - Optional full erase (writes zeros over the whole drive) for a drive you're giving away.
 - Eject button, so the drive can be unplugged safely.
+- Shows each drive with its size, what's on it and how full it is, and follows your Plasma colours (built
+  with Kirigami and Kirigami Addons, like other KDE apps).
 
 The drive gets one partition: an MBR partition table, which the most devices understand, or GPT for
 drives over 2 TiB. Formatting goes through UDisks, the drive service the desktop already uses, so the
@@ -28,7 +30,8 @@ sudo zypper install chameleon-usb
 
 ## Run from source
 
-Needs python3-qt6, python3-gobject and udisks2, plus exfatprogs, dosfstools, ntfsprogs and e2fsprogs
+Needs python3-qt6, python3-gobject, udisks2, kf6-kirigami-imports, kirigami-addons6 and
+kf6-qqc2-desktop-style, plus exfatprogs, dosfstools, ntfsprogs and e2fsprogs
 for the formats.
 
 ```
