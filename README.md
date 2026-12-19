@@ -1,8 +1,8 @@
-# Chameleon USB
+# Chameleon USB Formatter
 
 Part of [Chameleon Tweaks](https://github.com/nhaas11/chameleon-tweaks): everyday system settings for openSUSE.
 
-KDE Plasma has no simple way to format a USB drive. Chameleon USB is one small window that does:
+KDE Plasma has no simple way to format a USB drive. Chameleon USB Formatter is one small window that does:
 pick the drive, pick a format and a name, and click Format.
 
 - Lists only USB drives and memory cards. Internal disks, and any drive the system runs from, never appear.
@@ -18,7 +18,7 @@ desktop password dialog asks first and UDisks refuses disks the system is using.
 
 ## Install
 
-With Chameleon Tweaks: open it and click Install next to Chameleon USB. Or:
+With Chameleon Tweaks: open it and click Install next to Chameleon USB Formatter. Or:
 
 ```
 sudo zypper install chameleon-usb

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Chameleon USB
+Name=Chameleon USB Formatter
 GenericName=USB Drive Formatter
 Comment=Format USB drives and memory cards
 Exec=chameleon-usb

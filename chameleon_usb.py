@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Chameleon USB: format USB drives and memory cards on openSUSE.
+"""Chameleon USB Formatter: format USB drives and memory cards on openSUSE.
 
 It lists only USB drives and memory cards, and formats them through UDisks, the drive service the desktop
 already uses: the desktop password dialog asks before anything changes, and UDisks refuses a disk the
@@ -20,8 +20,8 @@ from PyQt6.QtWidgets import (  # noqa: E402
     QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget,
 )
 
-APP_NAME = "Chameleon USB"
-VERSION = "0.1"
+APP_NAME = "Chameleon USB Formatter"
+VERSION = "0.1.1"
 
 UDISKS = "org.freedesktop.UDisks2"
 IFACE = "org.freedesktop.UDisks2."
