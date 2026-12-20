@@ -87,6 +87,20 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(usb.human_size(2 * 10 ** 12), "2.0 TB")
 
 
+class InstallHintTests(unittest.TestCase):
+    def test_normal_system(self):
+        self.assertEqual(usb.install_hint("exfatprogs", read_only=False),
+                         "Install exfatprogs first: sudo zypper install exfatprogs")
+
+    def test_read_only_system(self):
+        hint = usb.install_hint("ntfsprogs", read_only=True)
+        self.assertIn("sudo transactional-update pkg install ntfsprogs", hint)
+        self.assertIn("restart", hint)
+
+    def test_detects_this_system(self):
+        self.assertIsInstance(usb.read_only_root(), bool)
+
+
 class DriveRowTests(unittest.TestCase):
     """What the window shows for a drive."""
 

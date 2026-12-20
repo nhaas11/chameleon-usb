@@ -21,7 +21,7 @@ from PyQt6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 APP_NAME = "Chameleon USB Formatter"
-VERSION = "0.2"
+VERSION = "0.2.1"
 
 UDISKS = "org.freedesktop.UDisks2"
 IFACE = "org.freedesktop.UDisks2."
@@ -128,6 +128,24 @@ def usb_drives(objects: dict) -> list[Drive]:
                             info.get("Size", 0), bool(info.get("CanPowerOff")), volumes,
                             info.get("ConnectionBus", "usb")))
     return drives
+
+
+def read_only_root() -> bool:
+    """Kalpa, Aeon and MicroOS keep / read-only and change it only with transactional-update."""
+    try:
+        return bool(os.statvfs("/").f_flag & os.ST_RDONLY)
+    except OSError:
+        return False
+
+
+def install_hint(package: str, read_only: bool | None = None) -> str:
+    """How to install a missing format program, on this kind of system."""
+    if read_only is None:
+        read_only = read_only_root()
+    if read_only:
+        return (f"Install {package} first: sudo transactional-update pkg install {package}, "
+                "then restart the computer")
+    return f"Install {package} first: sudo zypper install {package}"
 
 
 def label_problem(fstype: str, label: str) -> str | None:
@@ -352,7 +370,7 @@ class Backend(QObject):
         available, missing = self._formats[fstype]
         if not available:
             package = PACKAGES.get(missing, missing or "its format program")
-            return f"Install {package} first: sudo zypper install {package}"
+            return install_hint(package)
         return label_problem(fstype, label) or ""
 
     # ----- actions -----

@@ -28,6 +28,21 @@ sudo zypper install chameleon-usb
 
 (after adding the Chameleon Tweaks repository; see its README).
 
+On **Kalpa** (also Aeon and MicroOS), the system is read-only and changes only through
+`transactional-update`. Add the repository and install in the same new snapshot, then restart:
+
+```
+sudo transactional-update run zypper addrepo --refresh https://download.opensuse.org/repositories/home:/nhaas1234:/ChameleonTweaks/openSUSE_Tumbleweed/home:nhaas1234:ChameleonTweaks.repo
+sudo transactional-update --continue pkg install chameleon-usb
+sudo reboot
+```
+
+Answer **a** (always trust) to the signing-key question. Updates come with the system's own
+automatic updates. (The Chameleon Tweaks app can't install apps on read-only systems yet.)
+
+If a format program is missing, the window says how to install it; on Kalpa that's with
+`transactional-update` and a restart.
+
 ## Run from source
 
 Needs python3-qt6, python3-gobject, udisks2, kf6-kirigami-imports, kirigami-addons6 and
