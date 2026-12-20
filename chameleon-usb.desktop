@@ -6,6 +6,6 @@ Comment=Format USB drives and memory cards
 Exec=chameleon-usb
 Icon=chameleon-usb
 Terminal=false
-Categories=System;Utility;Qt;
+Categories=Qt;KDE;System;Filesystem;
 Keywords=chameleon;usb;format;drive;stick;flash;memory card;sd card;exfat;fat32;ntfs;
 StartupNotify=true
